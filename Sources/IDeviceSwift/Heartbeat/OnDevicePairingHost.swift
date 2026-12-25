@@ -89,7 +89,7 @@ private final class OnDevicePairingSession: NSObject, NetServiceDelegate, @unche
 		guard let preparedHandle, let serviceIDPtr, let txtPtr, txtLength > 0 else {
 			if let preparedHandle { pairable_host_free(preparedHandle) }
 			if let serviceIDPtr { idevice_string_free(serviceIDPtr) }
-			if let txtPtr { idevice_data_free(txtPtr, txtLength) }
+			if let txtPtr { idevice_data_free(txtPtr, UInt(txtLength)) }
 			finish(with: .failure(IDeviceSwiftError(message: "Failed to initialize pairing host.")))
 			return
 		}
@@ -97,7 +97,7 @@ private final class OnDevicePairingSession: NSObject, NetServiceDelegate, @unche
 		let serviceID = String(cString: serviceIDPtr)
 		let txtRecord = Data(bytes: txtPtr, count: txtLength)
 		idevice_string_free(serviceIDPtr)
-		idevice_data_free(txtPtr, txtLength)
+		idevice_data_free(txtPtr, UInt(txtLength))
 
 		let (fd, boundPort) = Self.openListeningSocket()
 		guard fd >= 0, boundPort > 0 else {
