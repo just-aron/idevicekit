@@ -8,18 +8,18 @@
 import Foundation
 import IDevice
 
-struct IDeviceSwiftError: Error {
+public struct IDeviceSwiftError: Error, CustomStringConvertible {
 	private let _message: String
 	private let _code: Int32
 	
-	init(_ error: IdeviceFfiError?) {
+	public init(_ error: IdeviceFfiError?) {
 		self._message = error?.message.flatMap {
 			String(cString: $0)
 		} ?? ""
 		self._code = error?.code ?? 0
 	}
 	
-	init(_ error: UnsafeMutablePointer<IdeviceFfiError>?) {
+	public init(_ error: UnsafeMutablePointer<IdeviceFfiError>?) {
 		if let cMessage = error?.pointee.message {
 			self._message = String(cString: cMessage)
 		} else {
@@ -28,11 +28,15 @@ struct IDeviceSwiftError: Error {
 		self._code = error?.pointee.code ?? 0
 	}
 	
-	init(
+	public init(
 		_ code: Int32 = -7001, // our custom error hehe
 		message: String
 	) {
 		self._message = message
 		self._code = code
+	}
+
+	public var description: String {
+		_message.isEmpty ? "Error \(_code)" : _message
 	}
 }

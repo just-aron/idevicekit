@@ -15,12 +15,12 @@ extension HeartbeatManager {
 	private static var _adapter: AdapterHandle?
 	private static var _handshake: RsdHandshakeHandle?
 
-	var adapter: AdapterHandle? {
+	public var adapter: AdapterHandle? {
 		get { Self._adapter }
 		set { Self._adapter = newValue }
 	}
 
-	var handshake: RsdHandshakeHandle? {
+	public var handshake: RsdHandshakeHandle? {
 		get { Self._handshake }
 		set { Self._handshake = newValue }
 	}
@@ -144,71 +144,103 @@ extension HeartbeatManager {
 
 	// MARK: - RSD Tunnel
 
-	internal func ensureRSDTunnel() -> Bool {
-		guard !isRestartInProgress else {
-			return true
-		}
-		
-		isRestartInProgress = true
-		restartLock.lock()
-		defer { restartLock.unlock() }
-		
+	public func ensureRSDTunnel() throws {
 		guard let pairingFile = getPairingRsd() else {
 			Logger.heartbeat.error("RSD pairing file not found")
-			return false
+			if let lockdownPairing = getPairing() {
+				idevice_pairing_file_free(lockdownPairing)
+				throw IDeviceSwiftError(message: "This pairing file doesn't work on iOS 26.4 and later. Pair on this device to make a new one.")
+			}
+			throw IDeviceSwiftError(message: "Missing Pairing")
 		}
-		
+
 		var addr = sockaddr_in()
 		memset(&addr, 0, MemoryLayout.size(ofValue: addr))
 		addr.sin_family = sa_family_t(AF_INET)
-		addr.sin_port = CFSwapInt16HostToBig(port_rsd)
-		
+
 		guard inet_pton(AF_INET, ipAddress, &addr.sin_addr) == 1 else {
+			rp_pairing_file_free(pairingFile)
 			Logger.heartbeat.error("Invalid IP address")
-			return false
+			throw IDeviceSwiftError(message: "Invalid IP address")
 		}
-		
-		var newAdapter: AdapterHandle?
-		var newHandshake: RsdHandshakeHandle?
-		
-		print("h")
-		
-		let result = withUnsafePointer(to: &addr) {
-			$0.withMemoryRebound(to: idevice_sockaddr.self, capacity: 1) { ptr in
-				tunnel_create_rppairing(
-					ptr,
-					socklen_t(MemoryLayout<sockaddr_in>.size),
-					"IdeviceKit",
-					pairingFile,
-					nil,
-					nil,
-					&newAdapter,
-					&newHandshake
-				)
+
+		// remotepairingd picks its port at boot, so look it up
+		var ports = RemotePairingDiscovery.ports()
+		if !ports.contains(port_rsd) {
+			ports.append(port_rsd)
+		}
+
+		var failure: IDeviceSwiftError?
+		let done = DispatchSemaphore(value: 0)
+
+		// only the connect has a timeout in idevice, a handshake nobody answers blocks forever,
+		// so it runs on its own thread and gets abandoned instead of holding every later install
+		Thread { [self] in
+			defer {
+				rp_pairing_file_free(pairingFile)
+				done.signal()
 			}
+
+			var newAdapter: AdapterHandle?
+			var newHandshake: RsdHandshakeHandle?
+
+			for candidate in ports {
+				var candidateAddr = addr
+				candidateAddr.sin_port = CFSwapInt16HostToBig(candidate)
+
+				let result = withUnsafePointer(to: &candidateAddr) {
+					$0.withMemoryRebound(to: idevice_sockaddr.self, capacity: 1) { ptr in
+						tunnel_create_rppairing(
+							ptr,
+							socklen_t(MemoryLayout<sockaddr_in>.size),
+							"IdeviceKit",
+							pairingFile,
+							nil,
+							nil,
+							&newAdapter,
+							&newHandshake
+						)
+					}
+				}
+
+				if let err = result {
+					let error = IDeviceSwiftError(err)
+					Logger.heartbeat.error("RSD tunnel on port \(candidate) failed: \(error.description, privacy: .public)")
+					failure = error
+					newAdapter = nil
+					newHandshake = nil
+					continue
+				}
+
+				Logger.heartbeat.info("RSD tunnel up on port \(candidate)")
+				failure = nil
+				break
+			}
+
+			guard failure == nil else { return }
+
+			restartLock.lock()
+			defer { restartLock.unlock() }
+
+			if let oldHandshake = handshake {
+				rsd_handshake_free(oldHandshake)
+			}
+			if let oldAdapter = adapter {
+				adapter_free(oldAdapter)
+			}
+
+			adapter = newAdapter
+			handshake = newHandshake
+		}.start()
+
+		guard done.wait(timeout: .now() + 10) == .success else {
+			Logger.heartbeat.error("RSD tunnel timed out")
+			throw IDeviceSwiftError(message: "Tunnel timed out, check Wi-Fi and the VPN")
 		}
-				
-		if let err = result {
-			let error = IDeviceSwiftError(err)
-			Logger.heartbeat.error("\(error): \(err.pointee.code)")
-			return false
+
+		if let failure {
+			throw failure
 		}
-				
-		if let oldHandshake = handshake {
-			rsd_handshake_free(oldHandshake)
-		}
-		if let oldAdapter = adapter {
-			adapter_free(oldAdapter)
-		}
-		
-		adapter = newAdapter
-		handshake = newHandshake
-		
-		rp_pairing_file_free(pairingFile)
-		
-		isRestartInProgress = false
-		
-		return true
 	}
 
 	// MARK: - Start Heartbeat

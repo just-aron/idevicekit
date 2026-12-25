@@ -17,14 +17,14 @@ public class HeartbeatManager {
 	
 	typealias IdevicePairingFile = OpaquePointer
 	typealias RpPairingFileHandle = OpaquePointer
-	typealias TcpProviderHandle = OpaquePointer
-	typealias AdapterHandle = OpaquePointer
+	public typealias TcpProviderHandle = OpaquePointer
+	public typealias AdapterHandle = OpaquePointer
 	typealias RemoteServerHandle = OpaquePointer
-	typealias RsdHandshakeHandle = OpaquePointer
+	public typealias RsdHandshakeHandle = OpaquePointer
 	typealias HeartbeatClientHandle = OpaquePointer
 	
 	public var fileManager = FileManager.default
-	var provider: TcpProviderHandle?
+	public var provider: TcpProviderHandle?
 	public var heartbeatThread: Thread?
 	
 	public var sessionId: UInt32? = nil
@@ -47,27 +47,24 @@ public class HeartbeatManager {
 		idevice_init_logger(IdeviceLogLevel.init(3), Disabled, nil)
 		#endif
 		
-		if #available(iOS 17.4, *) {
-		} else {
-			// On first start, just be a normal run, on second and onwards
-			// we force restart it with a different sessionid
-			cancellable = NotificationCenter.default
-				.publisher(for: UIApplication.willEnterForegroundNotification)
-				.receive(on: DispatchQueue.main)
-				.sink { notification in
-					let forceRestart = self.firstRun
-					self.firstRun = true
-					self.start(forceRestart)
-				}
-		}
+		// On first start, just be a normal run, on second and onwards
+		// we force restart it with a different sessionid
+		cancellable = NotificationCenter.default
+			.publisher(for: UIApplication.willEnterForegroundNotification)
+			.receive(on: DispatchQueue.main)
+			.sink { notification in
+				let forceRestart = self.firstRun
+				self.firstRun = true
+				self.start(forceRestart)
+			}
 	}
-	
+
 	public var isRsd: Bool {
-		if #available(iOS 17.4, *) {
-			true
-		} else {
-			false
-		}
+		guard #available(iOS 17.4, *) else { return false }
+		if #available(iOS 26.4, *) { return true }
+		guard let lockdownPairing = getPairing() else { return true }
+		idevice_pairing_file_free(lockdownPairing)
+		return false
 	}
 	
 	/// Returns (idevice) pairing file path
