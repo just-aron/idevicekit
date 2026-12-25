@@ -8,7 +8,7 @@
 import Foundation
 import IDevice
 
-public struct IDeviceSwiftError: Error, CustomStringConvertible {
+public struct IDeviceSwiftError: Error, LocalizedError, CustomStringConvertible {
 	private let _message: String
 	private let _code: Int32
 
@@ -38,5 +38,9 @@ public struct IDeviceSwiftError: Error, CustomStringConvertible {
 
 	public var description: String {
 		_message.isEmpty ? "IDevice error (\(_code))" : _message
+	}
+
+	public var errorDescription: String? {
+		description
 	}
 }

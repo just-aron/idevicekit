@@ -30,7 +30,7 @@ private final class PairingPinRelay: @unchecked Sendable {
 
 private final class OnDevicePairingSession: NSObject, NetServiceDelegate, @unchecked Sendable {
 	private static let serviceType = "_remotepairing-pairable-host._tcp."
-	private static let serviceDomain = "local."
+	private static let serviceDomain = ""
 
 	private let hostName: String
 	private let pinHandler: @Sendable (String) -> Void
@@ -95,7 +95,8 @@ private final class OnDevicePairingSession: NSObject, NetServiceDelegate, @unche
 		}
 
 		let serviceID = String(cString: serviceIDPtr)
-		let txtRecord = Data(bytes: txtPtr, count: txtLength)
+		let rawTxtPlist = Data(bytes: txtPtr, count: txtLength)
+		let txtRecord = Self.encodeTXTRecord(fromPlistData: rawTxtPlist)
 		idevice_string_free(serviceIDPtr)
 		idevice_data_free(txtPtr, UInt(txtLength))
 
@@ -228,7 +229,29 @@ private final class OnDevicePairingSession: NSObject, NetServiceDelegate, @unche
 
 	func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
 		let code = errorDict[NetService.errorCode]?.int32Value ?? -1
-		finish(with: .failure(IDeviceSwiftError(code, message: "Bonjour publish failed (code \(code)).")))
+		finish(with: .failure(IDeviceSwiftError(code, message: "Bonjour publish failed (code \(code)). Allow Local Network access in iOS Settings and try again.")))
+	}
+
+	private static func encodeTXTRecord(fromPlistData data: Data) -> Data {
+		guard
+			let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
+			let dict = plist as? [String: Any]
+		else {
+			return data
+		}
+		var mapped: [String: Data] = [:]
+		mapped.reserveCapacity(dict.count)
+		for (key, value) in dict {
+			switch value {
+			case let d as Data:
+				mapped[key] = d
+			case let s as String:
+				mapped[key] = Data(s.utf8)
+			default:
+				mapped[key] = Data("\(value)".utf8)
+			}
+		}
+		return NetService.data(fromTXTRecord: mapped)
 	}
 
 	private func finish(with result: Result<Void, Error>) {
