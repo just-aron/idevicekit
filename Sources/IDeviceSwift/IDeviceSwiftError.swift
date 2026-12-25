@@ -11,14 +11,14 @@ import IDevice
 public struct IDeviceSwiftError: Error, CustomStringConvertible {
 	private let _message: String
 	private let _code: Int32
-	
+
 	public init(_ error: IdeviceFfiError?) {
 		self._message = error?.message.flatMap {
 			String(cString: $0)
 		} ?? ""
 		self._code = error?.code ?? 0
 	}
-	
+
 	public init(_ error: UnsafeMutablePointer<IdeviceFfiError>?) {
 		if let cMessage = error?.pointee.message {
 			self._message = String(cString: cMessage)
@@ -27,9 +27,9 @@ public struct IDeviceSwiftError: Error, CustomStringConvertible {
 		}
 		self._code = error?.pointee.code ?? 0
 	}
-	
+
 	public init(
-		_ code: Int32 = -7001, // our custom error hehe
+		_ code: Int32 = -7001,
 		message: String
 	) {
 		self._message = message
@@ -37,6 +37,6 @@ public struct IDeviceSwiftError: Error, CustomStringConvertible {
 	}
 
 	public var description: String {
-		_message.isEmpty ? "Error \(_code)" : _message
+		_message.isEmpty ? "IDevice error (\(_code))" : _message
 	}
 }

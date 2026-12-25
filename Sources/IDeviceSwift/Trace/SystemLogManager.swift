@@ -1,6 +1,6 @@
 //
 //  SystemLogManager.swift
-//  syslog
+//  IDeviceKit
 //
 //  Created by samara on 14.05.2025.
 //
@@ -12,15 +12,15 @@ import IDevice
 public class SystemLogManager: NSObject {
 	static let shared = SystemLogManager()
 	private let _heartbeat = HeartbeatManager.shared
-	
+
 	typealias SyslogClientHandle = OpaquePointer
 	typealias OsTraceRelayClientHandle = OpaquePointer
 	typealias OsTraceRelayReceiverHandle = OpaquePointer
-	
+
 	private var syslogClient: SyslogClientHandle?
 	private var osTraceRelayClient: OsTraceRelayClientHandle?
 	private var osTraceReceiverClient: OsTraceRelayReceiverHandle?
-	
+
 	public var isStreaming: Bool = false {
 		didSet {
 			NotificationCenter.default.post(
@@ -28,40 +28,40 @@ public class SystemLogManager: NSObject {
 			)
 		}
 	}
-	
+
 	public weak var delegate: SystemLogManagerDelegate?
 
 	private func _connect() async throws {
 		guard FileManager.default.fileExists(atPath: HeartbeatManager.pairingFile()) else {
 			throw IDeviceSwiftError(message: "Missing Pairing")
 		}
-		
+
 		if !self._heartbeat.isRsd {
 			guard self._heartbeat.checkSocketConnection().isConnected else {
 				throw IDeviceSwiftError(message: "Missing Pairing")
 			}
-			guard (self._heartbeat.provider != nil) else {
+			guard self._heartbeat.provider != nil else {
 				throw IDeviceSwiftError(message: "Missing Pairing")
 			}
 		} else {
 			try self._heartbeat.ensureRSDTunnel()
 		}
 	}
-	
+
 	/// Connects to syslog relay
 	public func syslog_relay() async throws {
 		try await Task.detached(priority: .utility) {
 			try await self._connect()
-			
+
 			if self._heartbeat.isRsd {
 				guard let adapter = self._heartbeat.adapter else {
 					throw IDeviceSwiftError(message: "Cannot find RSD adapter")
 				}
-				
+
 				guard let handshake = self._heartbeat.handshake else {
 					throw IDeviceSwiftError(message: "Cannot find RSD handshake")
 				}
-				
+
 				let syslog_relay_connect_tcp_result = syslog_relay_connect_rsd(adapter, handshake, &self.syslogClient)
 				guard syslog_relay_connect_tcp_result == nil else {
 					throw IDeviceSwiftError(syslog_relay_connect_tcp_result)
@@ -72,20 +72,17 @@ public class SystemLogManager: NSObject {
 					throw IDeviceSwiftError(syslog_relay_connect_tcp_result)
 				}
 			}
-					
+
 			self.isStreaming = true
-			
+
 			while self.isStreaming {
 				guard let syslogClient = self.syslogClient else {
 					break
 				}
-				
+
 				var logLinePointer: UnsafeMutablePointer<CChar>? = nil
 				let result = syslog_relay_next(syslogClient, &logLinePointer)
-				
-				// This may crash due to accessing an invalid pointer
-				// don't know how to fix it yet! If you do know how
-				// to fix it, please tell me!!!
+
 				if result == nil, let logLinePointer = logLinePointer {
 					if let logLine = String(validatingUTF8: logLinePointer) {
 						self.delegate?.activityStream(didRecieveString: logLine)
@@ -97,25 +94,26 @@ public class SystemLogManager: NSObject {
 					break
 				}
 			}
-						
+
 			if let syslogClient = self.syslogClient {
 				syslog_relay_client_free(syslogClient)
 				self.syslogClient = nil
 			}
-			
+
 			self.isStreaming = false
 		}.value
 	}
-	/// Connects to os trace relay, this is the backbone of our app
+
+	/// Connects to os trace relay
 	public func os_trace_relay() async throws {
 		try await Task.detached(priority: .utility) {
 			try await self._connect()
-			
+
 			if self._heartbeat.isRsd {
 				guard let adapter = self._heartbeat.adapter else {
 					throw IDeviceSwiftError(message: "Cannot find RSD adapter")
 				}
-				
+
 				guard let handshake = self._heartbeat.handshake else {
 					throw IDeviceSwiftError(message: "Cannot find RSD handshake")
 				}
@@ -129,22 +127,22 @@ public class SystemLogManager: NSObject {
 					throw IDeviceSwiftError(os_trace_relay_connect_result)
 				}
 			}
-			
+
 			let os_trace_relay_start_trace_result = os_trace_relay_start_trace(self.osTraceRelayClient, &self.osTraceReceiverClient, nil)
 			guard os_trace_relay_start_trace_result == nil else {
 				throw IDeviceSwiftError(os_trace_relay_start_trace_result)
 			}
-			
+
 			self.isStreaming = true
-			
+
 			while self.isStreaming {
 				guard let recClient = self.osTraceReceiverClient else {
 					break
 				}
-				
+
 				var oslogg: UnsafeMutablePointer<OsTraceLog>? = nil
 				let result = os_trace_relay_next(recClient, &oslogg)
-				
+
 				if result == nil, let oslogg = oslogg {
 					let logCopy = oslogg.pointee
 					let model = LogEntry(logCopy)
@@ -154,9 +152,9 @@ public class SystemLogManager: NSObject {
 					break
 				}
 			}
-			
+
 			self.isStreaming = false
-			
+
 			if let recClient = self.osTraceReceiverClient {
 				os_trace_relay_receiver_free(recClient)
 				self.osTraceRelayClient = nil
@@ -164,11 +162,12 @@ public class SystemLogManager: NSObject {
 			}
 		}.value
 	}
+
 	/// Stops streaming
 	public func stop() {
 		isStreaming = false
 	}
-	
+
 	deinit {
 		stop()
 	}
